@@ -6,6 +6,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.companies.models import CompanyProfile
 from apps.consents.models import DataConsent
 from apps.core.permissions import IsInternalServiceOrAdmin
 from apps.students.models import StudentProfile
@@ -49,4 +50,31 @@ class InternalEligibilityView(APIView):
             },
         }
 
+        return Response(response_payload, status=status.HTTP_200_OK)
+
+
+class InternalCompanyContactView(APIView):
+    """Synchronous internal endpoint returning corporate contact details for RB-05 reveal."""
+
+    permission_classes = [IsAuthenticated, IsInternalServiceOrAdmin]
+
+    def get(self, request, user_id, *args, **kwargs) -> Response:
+        try:
+            target_uuid = uuid.UUID(str(user_id))
+        except (ValueError, TypeError):
+            raise ValidationError({"user_id": ["Invalid UUID format."]})
+
+        company = CompanyProfile.objects.filter(user_id=target_uuid).first()
+        if not company:
+            raise NotFound("Company profile not found for the specified user.")
+
+        response_payload = {
+            "user_id": str(target_uuid),
+            "business_name": company.business_name,
+            "contact_info": {
+                "name": company.contact_name,
+                "email": company.contact_email,
+                "phone": company.contact_phone,
+            },
+        }
         return Response(response_payload, status=status.HTTP_200_OK)
