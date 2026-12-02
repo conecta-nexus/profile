@@ -1,9 +1,23 @@
 from django.urls import include, path
 
 from apps.consents.views import ConsentRegistrationView, ConsentStatusView
-from apps.core.views import InternalCompanyContactView, InternalEligibilityView
+from apps.core.views import (
+    AdminProfileDirectoryView,
+    InternalCompanyContactView,
+    InternalEligibilityView,
+)
 
 urlpatterns = [
+    path(
+        "admin/directory",
+        AdminProfileDirectoryView.as_view(),
+        name="admin-profile-directory",
+    ),
+    path(
+        "admin/directory/",
+        AdminProfileDirectoryView.as_view(),
+        name="admin-profile-directory-slash",
+    ),
     path("consents/", include("apps.consents.urls")),
     path("consent", ConsentRegistrationView.as_view(), name="consent-direct"),
     path("consent/", ConsentRegistrationView.as_view(), name="consent-direct-slash"),
