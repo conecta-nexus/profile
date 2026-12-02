@@ -1,5 +1,6 @@
 import uuid
 
+from django.db.models import Q
 from rest_framework import status
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -8,7 +9,12 @@ from rest_framework.views import APIView
 
 from apps.companies.models import CompanyProfile
 from apps.consents.models import DataConsent
-from apps.core.permissions import IsInternalServiceOrAdmin
+from apps.core.permissions import (
+    HasScope,
+    IsAdmin,
+    IsAuthenticatedStateless,
+    IsInternalServiceOrAdmin,
+)
 from apps.students.models import StudentProfile
 
 
@@ -78,3 +84,81 @@ class InternalCompanyContactView(APIView):
             },
         }
         return Response(response_payload, status=status.HTTP_200_OK)
+
+
+class AdminProfileDirectoryView(APIView):
+    """Administrative directory lookup matching students and companies by name, ID code, or user UUIDs."""
+
+    permission_classes = (IsAuthenticatedStateless, IsAdmin, HasScope("profile:read_all"))
+
+    def get(self, request, *args, **kwargs) -> Response:
+        query = str(request.query_params.get("q", "")).strip()
+        role_filter = str(request.query_params.get("role", "")).strip().upper()
+        if role_filter and role_filter not in {"STUDENT", "COMPANY", "ADMIN"}:
+            raise ValidationError({"role": ["Role filter must be STUDENT, COMPANY, or ADMIN."]})
+
+        raw_id_values = [
+            *request.query_params.getlist("user_id"),
+            *request.query_params.getlist("user_ids"),
+        ]
+        parsed_user_ids: list[uuid.UUID] = []
+        for entry in raw_id_values:
+            for part in str(entry).split(","):
+                cleaned = part.strip()
+                if not cleaned:
+                    continue
+                try:
+                    parsed_user_ids.append(uuid.UUID(cleaned))
+                except ValueError as exc:
+                    raise ValidationError({"user_ids": [f"Invalid UUID: {cleaned}"]}) from exc
+
+        results: list[dict[str, str]] = []
+        if role_filter == "ADMIN":
+            return Response({"results": results}, status=status.HTTP_200_OK)
+
+        if role_filter in {"", "STUDENT"}:
+            student_qs = StudentProfile.objects.all()
+            if parsed_user_ids:
+                student_qs = student_qs.filter(user_id__in=parsed_user_ids)
+            if query:
+                student_qs = student_qs.filter(
+                    Q(full_name__icontains=query)
+                    | Q(student_code__icontains=query)
+                    | Q(academic_program__icontains=query)
+                )
+            elif not parsed_user_ids:
+                student_qs = student_qs[:200]
+            for student in student_qs:
+                results.append(
+                    {
+                        "user_id": str(student.user_id),
+                        "profile_type": "STUDENT",
+                        "display_name": student.full_name,
+                        "subtitle": f"Cód. {student.student_code} · {student.current_semester}.° sem.",
+                    }
+                )
+
+        if role_filter in {"", "COMPANY"}:
+            company_qs = CompanyProfile.objects.all()
+            if parsed_user_ids:
+                company_qs = company_qs.filter(user_id__in=parsed_user_ids)
+            if query:
+                company_qs = company_qs.filter(
+                    Q(business_name__icontains=query)
+                    | Q(nit__icontains=query)
+                    | Q(contact_name__icontains=query)
+                    | Q(economic_sector__icontains=query)
+                )
+            elif not parsed_user_ids:
+                company_qs = company_qs[:200]
+            for company in company_qs:
+                results.append(
+                    {
+                        "user_id": str(company.user_id),
+                        "profile_type": "COMPANY",
+                        "display_name": company.business_name,
+                        "subtitle": f"NIT {company.nit} · {company.economic_sector}",
+                    }
+                )
+
+        return Response({"results": results}, status=status.HTTP_200_OK)
